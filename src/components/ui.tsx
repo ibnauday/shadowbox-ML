@@ -1,9 +1,9 @@
 import { useEffect, type ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { ART } from '../data/elements'
-import type { Design, ElementDef } from '../lib/types'
+import type { Design, ElementDef } from '../../shared/types'
 import { useDB } from '../lib/store'
-import { tk, waLink } from '../lib/util'
+import { tk, waLink } from '../../shared/util'
 import ShadowboxSVG from './ShadowboxSVG'
 
 export function ElementIcon({ id, el, size = 44 }: { id: string; el?: ElementDef; size?: number }) {
@@ -17,6 +17,10 @@ export function ElementIcon({ id, el, size = 44 }: { id: string; el?: ElementDef
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const p: Record<string, ReactNode> = {
+    clock: <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2" />,
+    users: <path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14c2.2.6 3.5 2.8 3.5 6" />,
+    cash: <path d="M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 9v6M18 9v6" />,
+    logout: <path d="M10 4H5v16h5M15 8l4 4-4 4M9 12h10" />,
     home: <path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
     grid: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
     heart: <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />,

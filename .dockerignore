@@ -1,4 +1,8 @@
 node_modules
+**/node_modules
 dist
-dist-preview
+server/dist
+server/uploads
+uploads
 .git
+.env

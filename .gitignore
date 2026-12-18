@@ -22,4 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-dist-preview
+.env
+server/node_modules
+server/dist
+server/uploads
+uploads

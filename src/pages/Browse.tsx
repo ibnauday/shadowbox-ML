@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ALL_CATEGORIES, SIZES } from '../data/catalog'
+import { ALL_CATEGORIES, SIZES } from '../../shared/catalog'
 import ShadowboxSVG from '../components/ShadowboxSVG'
 import { DesignCard, Icon, Shell } from '../components/ui'
 import { clearDraft, isLive, useDB, useImages } from '../lib/store'
-import { fmtDate, tk } from '../lib/util'
-import { priceOf } from '../lib/price'
+import { fmtDate, tk } from '../../shared/util'
+import { priceOf } from '../../shared/price'
 
 export function Category() {
   const { cat = 'all' } = useParams()

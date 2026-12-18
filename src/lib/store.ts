@@ -1,29 +1,11 @@
-// Data layer for the prototype. Everything lives in this browser (IndexedDB),
-// behind one small API, so it can be swapped for a real backend
-// (for example Supabase: Postgres + storage + phone OTP) without touching the screens.
-import { createStore, del, get, keys, set } from 'idb-keyval'
+// Data layer for the website. The server (API + PostgreSQL) is the source of truth;
+// this keeps a copy in memory for the screens and sends every change to the API.
 import { useSyncExternalStore } from 'react'
-import { BACKGROUNDS, DEFAULT_SETTINGS, SEED_DESIGNS } from '../data/catalog'
-import { BUILTIN_ELEMENTS } from '../data/elements'
-import type { Background, Design, DesignState, ElementDef, Order, OrderStatus, Settings } from './types'
-import { uid } from './util'
-
-let idb: ReturnType<typeof createStore> | undefined
-try {
-  idb = createStore('shadowbox', 'kv')
-} catch {
-  idb = undefined
-}
-const mem = new Map<string, unknown>()
-const kget = async <T,>(k: string): Promise<T | undefined> => {
-  if (!idb) return mem.get(k) as T | undefined
-  try { return await get<T>(k, idb) } catch { return mem.get(k) as T | undefined }
-}
-const kset = async (k: string, v: unknown) => {
-  mem.set(k, v)
-  if (!idb) return
-  try { await set(k, v, idb) } catch { /* storage unavailable: keep in memory */ }
-}
+import { BACKGROUNDS, DEFAULT_SETTINGS, SEED_DESIGNS } from '../../shared/catalog'
+import { BUILTIN_ELEMENTS } from '../../shared/elements'
+import type { Background, Design, DesignState, ElementDef, MessageLog, Order, OrderStatus, PayMethod, PayPlan, Settings, Staff } from '../../shared/types'
+import { normalisePhone } from '../../shared/util'
+import { api, ApiError, blobToDataUrl, dataUrlToBlob, fileUrl, staffToken } from './api'
 
 export interface Draft {
   designId: string
@@ -32,142 +14,257 @@ export interface Draft {
   updatedAt: string
 }
 
+export interface Connectors {
+  payment: string
+  whatsapp: string
+  sms: string
+}
+
 interface DB {
+  ready: boolean
+  offline: boolean
   settings: Settings
   designs: Design[]
   elements: ElementDef[]
   backgrounds: Background[]
-  orders: Order[]
+  workshopQueue: number
   drafts: Record<string, Draft>
+  orders: Order[]
+  staff: Staff | null
+  connectors: Connectors
+  siteUrl: string
+  toast: string
 }
 
 let db: DB = {
+  ready: false,
+  offline: false,
   settings: DEFAULT_SETTINGS,
   designs: SEED_DESIGNS,
   elements: BUILTIN_ELEMENTS,
   backgrounds: BACKGROUNDS,
-  orders: [],
+  workshopQueue: 0,
   drafts: {},
+  orders: [],
+  staff: null,
+  connectors: { payment: 'manual', whatsapp: 'manual', sms: 'manual' },
+  siteUrl: '',
+  toast: '',
 }
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
-
-export async function boot() {
-  const [settings, designs, elements, backgrounds, orders, drafts] = await Promise.all([
-    kget<Settings>('settings'),
-    kget<Design[]>('designs'),
-    kget<ElementDef[]>('elements'),
-    kget<Background[]>('backgrounds'),
-    kget<Order[]>('orders'),
-    kget<Record<string, Draft>>('drafts'),
-  ])
-  // Merge saved admin edits over the built-in seed so new seed designs still appear.
-  const mergeById = <T extends { id: string }>(seed: T[], saved?: T[]) => {
-    if (!saved) return seed
-    const byId = new Map(saved.map((x) => [x.id, x]))
-    return [...seed.map((x) => byId.get(x.id) ?? x), ...saved.filter((x) => !seed.some((y) => y.id === x.id))]
-  }
-  db = {
-    settings: { ...DEFAULT_SETTINGS, ...settings },
-    designs: mergeById(SEED_DESIGNS, designs),
-    elements: mergeById(BUILTIN_ELEMENTS, elements),
-    backgrounds: mergeById(BACKGROUNDS, backgrounds),
-    orders: orders ?? [],
-    drafts: drafts ?? {},
-  }
-  emit()
-}
-
-function update<K extends keyof DB>(k: K, v: DB[K]) {
-  db = { ...db, [k]: v }
-  void kset(k, v)
-  emit()
-}
+const patch = (p: Partial<DB>) => { db = { ...db, ...p }; emit() }
 
 export function useDB(): DB {
-  return useSyncExternalStore(
-    (l) => { listeners.add(l); return () => listeners.delete(l) },
-    () => db,
-  )
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => db)
 }
 export const snapshot = () => db
 
-// ---------- catalog (admin) ----------
-export const saveSettings = (s: Settings) => update('settings', s)
-export const saveDesign = (d: Design) =>
-  update('designs', db.designs.some((x) => x.id === d.id) ? db.designs.map((x) => (x.id === d.id ? d : x)) : [...db.designs, d])
-export const deleteDesign = (id: string) => update('designs', db.designs.filter((x) => x.id !== id))
-export const saveElement = (e: ElementDef) =>
-  update('elements', db.elements.some((x) => x.id === e.id) ? db.elements.map((x) => (x.id === e.id ? e : x)) : [...db.elements, e])
-export const saveBackground = (b: Background) =>
-  update('backgrounds', db.backgrounds.some((x) => x.id === b.id) ? db.backgrounds.map((x) => (x.id === b.id ? b : x)) : [...db.backgrounds, b])
+// ---------- messages to the person ----------
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+export function toast(msg: string) {
+  patch({ toast: msg })
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => patch({ toast: '' }), 5000)
+}
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.')
+/** Runs a save in the background and shows a message if it fails. */
+const bg = (p: Promise<unknown>) => { p.catch((e) => toast(errMsg(e))) }
+
+// Waits a moment before saving, so typing in a box sends one request, not one per letter.
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+const later = (key: string, fn: () => Promise<unknown>, ms = 400) => {
+  clearTimeout(timers.get(key))
+  timers.set(key, setTimeout(() => { timers.delete(key); bg(fn()) }, ms))
+}
+
+// ---------- start ----------
+interface CatalogResponse {
+  settings: Settings
+  designs: Design[]
+  elements: ElementDef[]
+  backgrounds: Background[]
+  workshopQueue?: number
+}
+
+export async function boot() {
+  try {
+    const [cat, drafts] = await Promise.all([
+      api<CatalogResponse>('/catalog'),
+      api<Record<string, Draft>>('/drafts').catch(() => ({})),
+    ])
+    patch({ ...cat, settings: { ...DEFAULT_SETTINGS, ...cat.settings }, workshopQueue: cat.workshopQueue ?? 0, drafts, ready: true, offline: false })
+  } catch {
+    // Server not reachable: show the built-in designs so the shop still opens.
+    patch({ ready: true, offline: true })
+  }
+  if (staffToken.get()) await loadMe().catch(() => undefined)
+}
+
+export async function reloadCatalog() {
+  const cat = await api<CatalogResponse>('/catalog')
+  patch({ ...cat, settings: { ...DEFAULT_SETTINGS, ...cat.settings }, workshopQueue: cat.workshopQueue ?? 0 })
+}
 
 export const isLive = (d: Design, today = new Date()) =>
   d.status === 'published' && (!d.publishAt || new Date(d.publishAt + 'T00:00') <= today)
 
-// ---------- drafts ----------
-export const saveDraft = (dr: Draft) => update('drafts', { ...db.drafts, [dr.designId]: { ...dr, updatedAt: new Date().toISOString() } })
-export const clearDraft = (designId: string) => {
+// ---------- staff login ----------
+export async function login(username: string, password: string) {
+  const r = await api<{ token: string; staff: Staff }>('/auth/login', { body: { username, password } })
+  staffToken.set(r.token)
+  await loadMe()
+}
+export async function loadMe() {
+  try {
+    const r = await api<{ staff: Staff; connectors: Connectors; siteUrl: string }>('/auth/me', { staff: true })
+    patch({ staff: r.staff, connectors: r.connectors, siteUrl: r.siteUrl })
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) { staffToken.set(''); patch({ staff: null }) }
+    throw e
+  }
+}
+export async function logout() {
+  await api('/auth/logout', { method: 'POST', staff: true }).catch(() => undefined)
+  staffToken.set('')
+  patch({ staff: null, orders: [] })
+}
+export const listStaff = () => api<Staff[]>('/admin/staff', { staff: true })
+export const addStaff = (s: { username: string; name: string; role: Staff['role']; password: string }) => api<Staff>('/admin/staff', { body: s, staff: true })
+export const updateStaff = (id: number, p: Partial<{ role: Staff['role']; active: boolean; password: string; name: string }>) =>
+  api<Staff>(`/admin/staff/${id}`, { method: 'PATCH', body: p, staff: true })
+
+// ---------- catalog (admin) ----------
+const upsert = <T extends { id: string }>(list: T[], x: T) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x])
+
+export function saveSettings(s: Settings) {
+  patch({ settings: s })
+  later('settings', () => api('/admin/settings', { method: 'PUT', body: s, staff: true }), 600)
+}
+export function saveDesign(d: Design) {
+  patch({ designs: upsert(db.designs, d) })
+  later('design:' + d.id, () => api(`/admin/designs/${encodeURIComponent(d.id)}`, { method: 'PUT', body: d, staff: true }))
+}
+export function deleteDesign(id: string) {
+  patch({ designs: db.designs.filter((x) => x.id !== id) })
+  bg(api(`/admin/designs/${encodeURIComponent(id)}`, { method: 'DELETE', staff: true }))
+}
+export function saveElement(e: ElementDef) {
+  patch({ elements: upsert(db.elements, e) })
+  later('element:' + e.id, () => api(`/admin/elements/${encodeURIComponent(e.id)}`, { method: 'PUT', body: e, staff: true }))
+}
+export function saveBackground(b: Background) {
+  patch({ backgrounds: upsert(db.backgrounds, b) })
+  later('background:' + b.id, () => api(`/admin/backgrounds/${encodeURIComponent(b.id)}`, { method: 'PUT', body: b, staff: true }))
+}
+
+// ---------- unfinished designs ----------
+export function saveDraft(dr: Draft) {
+  const d = { ...dr, updatedAt: new Date().toISOString() }
+  patch({ drafts: { ...db.drafts, [dr.designId]: d } })
+  later('draft:' + dr.designId, () => api(`/drafts/${encodeURIComponent(dr.designId)}`, { method: 'PUT', body: { state: d.state, addons: d.addons } }), 500)
+}
+export function clearDraft(designId: string) {
   const rest = { ...db.drafts }
   delete rest[designId]
-  update('drafts', rest)
+  patch({ drafts: rest })
+  clearTimeout(timers.get('draft:' + designId))
+  bg(api(`/drafts/${encodeURIComponent(designId)}`, { method: 'DELETE' }))
 }
 
-// ---------- orders ----------
-export function createOrder(o: Omit<Order, 'id' | 'createdAt' | 'history' | 'craftPhotos'>): Order {
-  const n = 1000 + db.orders.length + 1 + Math.floor(Math.random() * 9)
-  const now = new Date().toISOString()
-  const order: Order = { ...o, id: 'SB' + n, createdAt: now, history: [{ status: o.status, at: now }], craftPhotos: [] }
-  update('orders', [order, ...db.orders])
-  return order
+// ---------- orders (customer) ----------
+const MINE = 'sb-my-orders'
+type MyOrder = { id: string; phone: string }
+export const myOrders = (): MyOrder[] => { try { return JSON.parse(localStorage.getItem(MINE) ?? '[]') } catch { return [] } }
+const rememberOrder = (o: Order) => {
+  const list = [{ id: o.id, phone: o.customer.phone }, ...myOrders().filter((x) => x.id !== o.id)].slice(0, 30)
+  try { localStorage.setItem(MINE, JSON.stringify(list)) } catch { /* private mode */ }
 }
-export const saveOrder = (o: Order) => update('orders', db.orders.map((x) => (x.id === o.id ? o : x)))
-export function setStatus(o: Order, status: OrderStatus, patch: Partial<Order> = {}) {
-  const next = { ...o, ...patch, status, history: [...o.history, { status, at: new Date().toISOString() }] }
-  saveOrder(next)
-  return next
-}
+const keepOrder = (o: Order) => { patch({ orders: upsert(db.orders, o) }); return o }
 
-// ---------- images ----------
-const photoCache = new Map<string, string>()
+export interface NewOrder {
+  designId: string
+  state: DesignState
+  addonIds: string[]
+  customer: Order['customer']
+  payment: { method: PayMethod; plan: PayPlan; trxid: string; sender: string }
+}
+export async function placeOrder(input: NewOrder) {
+  const o = await api<Order>('/orders', { body: input })
+  rememberOrder(o)
+  clearTimeout(timers.get('draft:' + input.designId))
+  const rest = { ...db.drafts }
+  delete rest[input.designId]
+  patch({ drafts: rest })
+  return keepOrder(o)
+}
+export async function fetchOrder(id: string, phone: string) {
+  const o = await api<Order>(`/orders/${encodeURIComponent(id.trim().toUpperCase())}?phone=${encodeURIComponent(normalisePhone(phone))}`)
+  rememberOrder(o)
+  return keepOrder(o)
+}
+export const resendPayment = async (o: Order, trxid: string, sender: string) =>
+  keepOrder(await api<Order>(`/orders/${o.id}/payment`, { body: { phone: o.customer.phone, trxid, sender } }))
+export const sendFeedback = async (o: Order, kind: 'love' | 'change', note?: string) =>
+  keepOrder(await api<Order>(`/orders/${o.id}/feedback`, { body: { phone: o.customer.phone, kind, note } }))
+
+// ---------- orders (admin) ----------
+export async function loadAdminOrders() {
+  patch({ orders: await api<Order[]>('/admin/orders', { staff: true }) })
+}
+export const loadAdminOrder = async (id: string) => keepOrder(await api<Order>(`/admin/orders/${id}`, { staff: true }))
+export const reviewPayment = async (o: Order, approve: boolean, note?: string) =>
+  keepOrder(await api<Order>(`/admin/orders/${o.id}/payment`, { body: { approve, note }, staff: true }))
+export const setStatus = async (o: Order, status: OrderStatus, extra: { courier?: string; tracking?: string; note?: string } = {}) =>
+  keepOrder(await api<Order>(`/admin/orders/${o.id}/status`, { body: { status, ...extra }, staff: true }))
+export const addCraftPhotos = async (o: Order, ids: string[]) =>
+  keepOrder(await api<Order>(`/admin/orders/${o.id}/craft-photos`, { body: { ids }, staff: true }))
+export const loadMessages = (o: Order) => api<MessageLog[]>(`/admin/orders/${o.id}/messages`, { staff: true })
+export const logMessage = (o: Order, channel: 'whatsapp' | 'sms', body: string) =>
+  api<{ mode: string; link?: string }>(`/admin/orders/${o.id}/messages`, { body: { channel, body }, staff: true })
+export const runCleanupNow = () => api<{ deliveredOrders: number; drafts: number; unpaidOrders: number; files: number }>('/admin/cleanup', { method: 'POST', staff: true })
+
+// ---------- pictures ----------
+// Kept as data URLs in memory, because the print and proof PDFs need the picture bytes.
+const photoCache = new Map<string, string>() // '' = deleted or missing
+const loading = new Set<string>()
 const photoListeners = new Set<() => void>()
 let photoVersion = 0
-export async function putImage(dataUrl: string, prefix = 'img') {
-  const id = uid(prefix + '_')
-  photoCache.set(id, dataUrl)
-  photoVersion++
-  photoListeners.forEach((l) => l())
-  await kset('img:' + id, dataUrl)
-  return id
+const photoEmit = () => { photoVersion++; photoListeners.forEach((l) => l()) }
+
+/** Uploads a picture (already shrunk on the phone) and returns its id. */
+export async function putImage(dataUrl: string, kind: 'photo' | 'craft' | 'asset' = 'photo') {
+  const blob = dataUrlToBlob(dataUrl)
+  const r = kind === 'photo'
+    ? await api<{ id: string }>('/files', { raw: blob })
+    : await api<{ id: string }>(`/admin/files?kind=${kind}`, { raw: blob, staff: true })
+  photoCache.set(r.id, dataUrl)
+  photoEmit()
+  return r.id
 }
 export async function loadImages(ids: string[]) {
-  const missing = ids.filter((id) => id && !photoCache.has(id))
+  const missing = ids.filter((id) => id && !photoCache.has(id) && !loading.has(id))
   if (!missing.length) return
+  missing.forEach((id) => loading.add(id))
   await Promise.all(missing.map(async (id) => {
-    const v = await kget<string>('img:' + id)
-    if (v) photoCache.set(id, v)
+    try {
+      const res = await fetch(fileUrl(id))
+      photoCache.set(id, res.ok ? await blobToDataUrl(await res.blob()) : '')
+    } catch {
+      // Network problem: try again next time.
+    } finally {
+      loading.delete(id)
+    }
   }))
-  photoVersion++
-  photoListeners.forEach((l) => l())
+  photoEmit()
 }
-export const imageSrc = (id?: string) => (id ? photoCache.get(id) : undefined)
+export const imageSrc = (id?: string) => (id ? photoCache.get(id) || undefined : undefined)
 export function useImages(ids: string[]): Record<string, string | undefined> {
-  useSyncExternalStore(
-    (l) => { photoListeners.add(l); return () => photoListeners.delete(l) },
-    () => photoVersion,
-  )
-  const key = ids.join(',')
+  useSyncExternalStore((l) => { photoListeners.add(l); return () => photoListeners.delete(l) }, () => photoVersion)
   if (ids.some((id) => id && !photoCache.has(id))) void loadImages(ids)
-  return Object.fromEntries(key.split(',').filter(Boolean).map((id) => [id, photoCache.get(id)]))
+  return Object.fromEntries(ids.filter(Boolean).map((id) => [id, photoCache.get(id) || undefined]))
 }
+/** True once we know a picture was deleted (for example after the 3-day privacy cleanup). */
+export const imageGone = (id: string) => photoCache.get(id) === ''
 export const photoIds = (s: DesignState) => Object.values(s.photos).filter(Boolean).map((p) => p!.id)
-
-// For the admin "reset demo" button.
-export async function resetAll() {
-  if (idb) {
-    const ks = await keys(idb)
-    await Promise.all(ks.map((k) => del(k, idb)))
-  }
-  mem.clear()
-  location.reload()
-}
+export { fileUrl }

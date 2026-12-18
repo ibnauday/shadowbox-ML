@@ -1,0 +1,51 @@
+// Built-in element list. Plain data (no React) so the API can price orders with it.
+import type { ElementDef } from './types'
+
+export const BUILTIN_ELEMENTS: ElementDef[] = [
+  ['heart', 'Red heart', 'Love', 'pvc', 0],
+  ['hearts', 'Twin hearts', 'Love', 'pvc', 0],
+  ['bow', 'Satin bow', 'Love', 'print', 0],
+  ['rose', 'Rose', 'Love', 'pvc', 0],
+  ['ring', 'Ring', 'Love', '3d', 150],
+  ['trophy', 'Gold trophy', 'Celebrate', '3d', 150],
+  ['star', 'Gold star', 'Celebrate', 'laser', 0],
+  ['crown', 'Crown', 'Celebrate', 'laser', 0],
+  ['cake', 'Birthday cake', 'Celebrate', '3d', 200],
+  ['balloons', 'Balloons', 'Celebrate', 'pvc', 0],
+  ['gift', 'Gift box', 'Celebrate', '3d', 150],
+  ['plant', 'Potted plant', 'Decor', '3d', 120],
+  ['bouquet', 'Mini bouquet', 'Decor', 'print', 0],
+  ['clock', 'Wall clock', 'Decor', 'laser', 0],
+  ['books', 'Book stack', 'Decor', '3d', 120],
+  ['camera', 'Camera', 'Hobby', 'pvc', 0],
+  ['cricket', 'Cricket bat & ball', 'Hobby', '3d', 200],
+  ['football', 'Football', 'Hobby', '3d', 150],
+  ['tea', 'Tea cup', 'Hobby', '3d', 150],
+  ['coffee', 'Coffee cup', 'Hobby', 'pvc', 0],
+  ['music', 'Music note', 'Hobby', 'laser', 0],
+  ['plane', 'Aeroplane', 'Hobby', 'laser', 0],
+  ['globe', 'Globe', 'Hobby', '3d', 200],
+  ['scooter', 'Scooter', 'Hobby', 'pvc', 0],
+  ['gradcap', 'Graduation cap', 'Profession', '3d', 150],
+  ['laptop', 'Laptop', 'Profession', '3d', 150],
+  ['stethoscope', 'Stethoscope', 'Profession', 'laser', 0],
+  ['pram', 'Baby pram', 'Family', '3d', 200],
+  ['paw', 'Paw print', 'Family', 'laser', 0],
+  ['moon', 'Eid moon & star', 'Festival', 'laser', 0],
+  ['lantern', 'Eid lantern', 'Festival', '3d', 150],
+  ['xmas', 'Christmas tree', 'Festival', '3d', 150],
+].map(([id, name, group, material, price]) => ({
+  id: id as string,
+  name: name as string,
+  group: group as string,
+  material: material as ElementDef['material'],
+  price: price as number,
+  available: true,
+}))
+
+export const MATERIAL_LABEL: Record<string, string> = {
+  print: 'Printed sticker',
+  pvc: 'PVC cut-out',
+  laser: '2D laser cut',
+  '3d': '3D printed (premium)',
+}

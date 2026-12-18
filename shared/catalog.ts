@@ -1,4 +1,4 @@
-import type { Background, Design, DesignState, Settings } from '../lib/types'
+import type { Background, Design, DesignState, Settings } from './types'
 
 export const BACKGROUNDS: Background[] = [
   { id: 'blush', name: 'Blush pink', kind: 'color', color: '#f6d3dc' },
@@ -38,6 +38,10 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyCapacity: 12,
   craftDays: 5,
   advance: 300,
+  delivery: { dhaka: 80, outside: 130 },
+  // Placeholder numbers: set your real bKash and Nagad numbers in Admin > Settings.
+  payNumbers: { bkash: '01700000000', nagad: '01700000000' },
+  payType: 'send-money',
 }
 
 // Categories the customer browses. Each design can be in several.

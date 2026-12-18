@@ -2,11 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { jsPDF } from 'jspdf'
 import ShadowboxSVG, { layoutFor, type SvgProps } from '../components/ShadowboxSVG'
-import { SIZES } from '../data/catalog'
-import { MATERIAL_LABEL } from '../data/elements'
+import { SIZES } from '../../shared/catalog'
+import { MATERIAL_LABEL } from '../../shared/elements'
 import { EMBED_FONT_CSS } from './fonts'
-import type { Background, DesignState, ElementDef, Order } from './types'
-import { tk } from './util'
+import type { Background, DesignState, ElementDef, Order } from '../../shared/types'
+import { tk } from '../../shared/util'
 
 interface Ctx {
   photoSrc: Record<string, string | undefined>
@@ -14,8 +14,29 @@ interface Ctx {
   backgrounds: Background[]
 }
 
+// A picture drawn inside an SVG image can't load other files, so uploaded
+// element and background artwork is turned into data URLs first.
+const inlined = new Map<string, string>()
+async function inline(src?: string) {
+  if (!src || src.startsWith('data:')) return src
+  if (!inlined.has(src)) {
+    const res = await fetch(src)
+    if (!res.ok) return undefined
+    const blob = await res.blob()
+    inlined.set(src, await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => bad(r.error); r.readAsDataURL(blob) }))
+  }
+  return inlined.get(src)
+}
+async function inlineAssets(state: DesignState, ctx: Ctx): Promise<Ctx> {
+  const used = new Set(Object.values(state.elements))
+  const elements = await Promise.all(ctx.elements.map(async (e) => (used.has(e.id) && e.src ? { ...e, src: await inline(e.src) } : e)))
+  const backgrounds = await Promise.all(ctx.backgrounds.map(async (b) => (b.id === state.bg && b.src ? { ...b, src: await inline(b.src) } : b)))
+  return { ...ctx, elements, backgrounds }
+}
+
 /** Renders the design to a PNG/JPEG data URL at the given pixel width. */
-export async function rasterize(state: DesignState, ctx: Ctx, px: number, opts: Partial<SvgProps> = {}, type = 'image/jpeg') {
+export async function rasterize(state: DesignState, ctxIn: Ctx, px: number, opts: Partial<SvgProps> = {}, type = 'image/jpeg') {
+  const ctx = await inlineAssets(state, ctxIn)
   const svg = renderToStaticMarkup(
     createElement(ShadowboxSVG, { state, ...ctx, fontCss: EMBED_FONT_CSS, width: px, ...opts }),
   )

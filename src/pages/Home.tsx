@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
-import { CATEGORY_GROUPS } from '../data/catalog'
+import { CATEGORY_GROUPS } from '../../shared/catalog'
 import { DesignCard, ElementIcon, Icon, Shell } from '../components/ui'
 import { isLive, useDB } from '../lib/store'
-import { tk } from '../lib/util'
+import { tk } from '../../shared/util'
 
 // Gift dates that matter in Bangladesh. Eid dates follow the moon and are estimates.
 const OCCASIONS: { name: string; md: string; cat: string; year?: number }[] = [

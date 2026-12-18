@@ -1,49 +1,95 @@
-# Shadowbox by Memory Lane: customiser website (prototype)
+# Shadowbox by Memory Lane
 
-Mobile-first shop where customers pick a design by occasion, customise it (photos, text, elements,
-background, size), approve a watermarked PDF proof, pay, and follow the order. Includes the team admin:
-orders board, design builder, element/background upload, print-ready PDF pack, crafting-photo upload
-with WhatsApp message.
+A mobile website where customers design a Shadowbox gift from a ready design, approve a proof, pay by bKash or Nagad, and follow their order. The team runs everything from the admin pages on the same website. There is no app to install: customers open a link.
 
-## Test with Docker (easiest)
-1. Install Docker Desktop and GitHub Desktop.
-2. In GitHub Desktop: File > Clone repository > `ibnauday/shadowbox-ML`.
-3. Open a terminal in that folder (GitHub Desktop: Repository > Open in Terminal) and run:
+## What's in here
 
-       docker compose up dev
+| Folder | What it is |
+| --- | --- |
+| `src/` | The website: customer shop, and admin pages at `/#/admin` (loaded only for staff) |
+| `server/` | The API: Node.js + TypeScript + PostgreSQL. Orders, payments, photos, staff logins, cleanup |
+| `shared/` | Code both use: designs, prices, message texts, types |
+| `deploy/` | nginx settings for the live server |
 
-4. Open http://localhost:5173. Changes to the code reload the page automatically. Stop with Ctrl+C.
+## Test on your Mac with Docker
 
-To test the production build the real server will use: `docker compose --profile prod up --build web`,
-then open http://localhost:8080.
+1. In GitHub Desktop, pull the latest changes.
+2. Open Terminal in the project folder and run:
 
-## Test without Docker (localhost)
-1. Install Node.js 20 or newer from https://nodejs.org
-2. In this folder run:
+   ```
+   docker compose up
+   ```
 
-       npm install
-       npm run dev
+   The first start takes a few minutes while it downloads and installs.
+3. Open:
+   - Shop: http://localhost:5173
+   - Admin: http://localhost:5173/#/admin (username `owner`, password `change-me-now`)
+   - API check: http://localhost:8787/api/health
 
-3. Open http://localhost:5173 in your browser. To test on your phone, run `npm run dev -- --host`
-   and open the "Network" address it prints, with the phone on the same Wi-Fi.
+Stop with `Ctrl + C`. Your test orders stay in the database. To wipe everything and start fresh: `docker compose down -v`.
 
-## Other commands
-    npm run build          # static site in dist/
-    npm run build:preview  # single-page build in dist-preview/ (used for the Claude preview link)
+To change the first owner password, copy `.env.example` to `.env` and edit it **before** the first start. After that, change it in Admin > Team.
 
-Admin: open `#/admin`, preview PIN 2580.
+### Try the production build
 
-## Structure
-- `src/data/catalog.ts` – categories, starter designs, backgrounds, sizes, prices (sample values)
-- `src/data/elements.tsx` – built-in element artwork (stand-ins until real element photos are uploaded)
-- `src/components/ShadowboxSVG.tsx` – the renderer used for preview, proof and print (layouts in mm-scaled units)
-- `src/lib/export.ts` – watermarked proof PDF and workshop print pack (300 dpi artwork, crop marks, cut sheet, pick list)
-- `src/lib/store.ts` – data layer; today it saves in the browser (IndexedDB). Swap for Supabase next.
-- `src/pages/` – customer screens; `src/pages/admin/` – team screens
+```
+docker compose -f docker-compose.prod.yml up --build
+```
 
-## Not yet real (next phase)
-- Shared database and staff logins (Supabase), so orders from customers' phones reach the admin
-- Payment gateway (SSLCommerz or bKash/Nagad direct)
-- WhatsApp Business API auto-send, SMS fallback
-- Automatic background removal for the main cut-out
-- Print pack in the exact Canva format
+Then open http://localhost:8080. This is exactly what runs on the real server.
+
+## How orders work now (manual mode)
+
+1. The customer picks a design, adds photos, approves the watermarked proof.
+2. At checkout they choose bKash or Nagad, full payment or a ৳300 advance, send the money in their app, and type the **TrxID**.
+3. The order appears in Admin under **Payment to check**. The owner checks the TrxID in the bKash or Nagad app and taps **Payment received** or **Not found**. If not found, the customer sees why and can enter the TrxID again.
+4. The team moves the order through Printing, Crafting, crafting photo, Shipped, Delivered.
+5. At every step, **Message the customer** has a ready-written message. Tapping WhatsApp or SMS opens it with the text filled in, and the send is logged.
+
+The same TrxID can't be used for two orders. Prices are always calculated on the server.
+
+## Privacy cleanup (runs every hour)
+
+- Customer photos and crafting photos: deleted **3 days after delivery**.
+- Unfinished designs: deleted **7 days** after the last change.
+- Orders whose payment was never confirmed: cancelled after 7 days, photos deleted.
+- The order record (name, address, prices, history) is kept for your accounts.
+
+Change the numbers with `PHOTO_DAYS_AFTER_DELIVERY` and `DRAFT_DAYS`.
+
+## Staff roles
+
+| Role | Can do |
+| --- | --- |
+| Owner | Everything: payments, settings, team, cancel orders |
+| Designer | Designs, elements, backgrounds, print files, move to Printing |
+| Crafter | Printing, Crafting, upload crafting photos |
+| Delivery | Shipped, Delivered |
+
+## Adding the APIs later
+
+Everything is ready for automatic payments and messages, switched off for now:
+
+- `server/src/connectors/payments.ts`: add a bKash, Nagad, SSLCOMMERZ or PortPos class, then set `PAYMENT_PROVIDER`.
+- `server/src/connectors/messaging.ts`: add the WhatsApp Cloud API or an SMS gateway, then set `WHATSAPP_PROVIDER` or `SMS_PROVIDER`.
+- `server/src/storage.ts`: swap the server-disk store for Cloudflare R2 when photos outgrow the disk.
+
+The order flow and the screens don't change.
+
+## Tests
+
+```
+cd server && npm install && npm test
+```
+
+The API tests need PostgreSQL. With Docker running: `docker compose exec api npm test` uses the Docker database (set `TEST_DATABASE_URL=postgres://shadowbox:shadowbox@db:5432/shadowbox_test`).
+
+## Without Docker
+
+Needs Node.js 22 and PostgreSQL 16.
+
+```
+npm install && npm --prefix server install
+npm --prefix server run dev      # API on :8787, needs DATABASE_URL
+npm run dev                      # website on :5173
+```

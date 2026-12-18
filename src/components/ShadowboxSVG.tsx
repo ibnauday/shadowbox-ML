@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { ART } from '../data/elements'
-import { BACKGROUNDS, SIZES } from '../data/catalog'
-import type { Background, DesignState, ElementDef, SlotKey } from '../lib/types'
+import { BACKGROUNDS, SIZES } from '../../shared/catalog'
+import type { Background, DesignState, ElementDef, SlotKey } from '../../shared/types'
 
 export type Tap =
   | { kind: 'photo'; key: string }

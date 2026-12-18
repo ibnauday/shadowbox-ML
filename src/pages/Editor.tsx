@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from '
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import ShadowboxSVG, { layoutFor, type Tap } from '../components/ShadowboxSVG'
 import { ElementIcon, Icon, Shell, Steps } from '../components/ui'
-import { ACCENTS, SIZES } from '../data/catalog'
-import { MATERIAL_LABEL } from '../data/elements'
+import { ACCENTS, SIZES } from '../../shared/catalog'
+import { MATERIAL_LABEL } from '../../shared/elements'
 import { readImage } from '../lib/image'
-import { priceOf } from '../lib/price'
-import { photoIds, putImage, saveDraft, useDB, useImages } from '../lib/store'
-import type { DesignState, PhotoRef, SizeId, SlotKey } from '../lib/types'
-import { tk } from '../lib/util'
+import { priceOf } from '../../shared/price'
+import { photoIds, putImage, saveDraft, toast, useDB, useImages } from '../lib/store'
+import type { DesignState, PhotoRef, SizeId, SlotKey } from '../../shared/types'
+import { tk } from '../../shared/util'
 
 type TabId = 'photos' | 'text' | 'elements' | 'bg' | 'size'
 const TABS: { id: TabId; label: string; icon: string }[] = [
@@ -83,8 +83,10 @@ export default function Editor() {
     setBusy(true)
     try {
       const data = await readImage(files[0])
-      const pid = await putImage(data, 'ph')
+      const pid = await putImage(data, 'photo')
       setPhoto(photoKey, { id: pid, zoom: 1, x: 0, y: 0 })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'That photo did not upload. Please try again.')
     } finally { setBusy(false) }
   }
   const pickMany = async (files: File[]) => {
@@ -94,11 +96,15 @@ export default function Editor() {
       const empty = keys.filter((k) => !state.photos[k])
       const targets = (empty.length ? empty : keys).slice(0, files.length)
       const refs: Record<string, PhotoRef> = {}
-      for (let i = 0; i < targets.length; i++) {
-        const data = await readImage(files[i])
-        refs[targets[i]] = { id: await putImage(data, 'ph'), zoom: 1, x: 0, y: 0 }
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          const data = await readImage(files[i])
+          refs[targets[i]] = { id: await putImage(data, 'photo'), zoom: 1, x: 0, y: 0 }
+        }
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Some photos did not upload. Please try again.')
       }
-      change((s) => ({ ...s, photos: { ...s.photos, ...refs } }))
+      if (Object.keys(refs).length) change((s) => ({ ...s, photos: { ...s.photos, ...refs } }))
     } finally { setBusy(false) }
   }
 
