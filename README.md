@@ -5,7 +5,19 @@ background, size), approve a watermarked PDF proof, pay, and follow the order. I
 orders board, design builder, element/background upload, print-ready PDF pack, crafting-photo upload
 with WhatsApp message.
 
-## Test on your computer (localhost)
+## Test with Docker (easiest)
+1. Install Docker Desktop and GitHub Desktop.
+2. In GitHub Desktop: File > Clone repository > `ibnauday/shadowbox-ML`.
+3. Open a terminal in that folder (GitHub Desktop: Repository > Open in Terminal) and run:
+
+       docker compose up dev
+
+4. Open http://localhost:5173. Changes to the code reload the page automatically. Stop with Ctrl+C.
+
+To test the production build the real server will use: `docker compose --profile prod up --build web`,
+then open http://localhost:8080.
+
+## Test without Docker (localhost)
 1. Install Node.js 20 or newer from https://nodejs.org
 2. In this folder run:
 
