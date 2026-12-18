@@ -57,7 +57,10 @@ export function Shell({ children, bare }: { children: ReactNode; bare?: boolean 
             <span className="brand-main">Shadowbox</span>
             <span className="brand-sub">by Memory Lane</span>
           </Link>
-          <Link to="/c/all" className="icon-btn" aria-label="Search designs"><Icon name="search" /></Link>
+          <div className="top-actions">
+            <Link to="/c/all" className="icon-btn" aria-label="Search designs"><Icon name="search" /></Link>
+            <a className="icon-btn top-wa" href={waLink(settings.whatsapp, 'Hi Memory Lane! I need help with a Shadowbox design.')} target="_blank" rel="noreferrer" aria-label="Help on WhatsApp"><Icon name="chat" /></a>
+          </div>
         </header>
       )}
       <main className={bare ? 'bare' : ''}>{children}</main>
